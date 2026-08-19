@@ -190,3 +190,44 @@ def match_picker_endpoint(req: PickupMatchRequest):
         raise HTTPException(status_code=500, detail=str(exc)) from exc
 
     return result
+
+
+def _records_safe(df: pd.DataFrame) -> List[Dict[str, Any]]:
+    """Convert a dataframe to JSON-safe records (NaN -> None)."""
+    return df.where(pd.notnull(df), None).to_dict(orient="records")
+
+
+@app.get("/pickers")
+def list_pickers(lga: str | None = None, area: str | None = None):
+    """
+    Returns the full picker roster (profile + derived readiness fields).
+    Optional query params ?lga=... and/or ?area=... filter the results,
+    e.g. GET /pickers?lga=Ikeja&area=Opebi
+    """
+    if pickers_df is None:
+        raise HTTPException(status_code=503, detail="Pickers not loaded yet")
+
+    df = pickers_df
+    if lga:
+        df = df[df["Lga"].str.strip().str.lower() == lga.strip().lower()]
+    if area:
+        df = df[df["Area"].str.strip().str.lower() == area.strip().lower()]
+
+    return {"count": len(df), "pickers": _records_safe(df)}
+
+
+@app.get("/pickers/{picker_no}")
+def get_picker(picker_no: str):
+    """Returns a single picker's full profile by their Picker_no (e.g. P005)."""
+    if pickers_df is None:
+        raise HTTPException(status_code=503, detail="Pickers not loaded yet")
+
+    match = pickers_df[pickers_df["Picker_no"].str.lower() == picker_no.lower()]
+    if match.empty:
+        raise HTTPException(
+            status_code=404, detail=f"No picker found with Picker_no '{picker_no}'"
+        )
+
+    return _records_safe(match)[0]
+
+
